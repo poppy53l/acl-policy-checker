@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-06
+
+### Fixed
+
+- A configuration that binds the ACL in the wrong direction is now reported as
+  such. Previously "no ACL bound" and "ACL bound the wrong way round" both
+  produced `no ACL applied on the path`, so the report hid the real
+  misconfiguration and the two failure modes looked identical.
+- Findings now name the interface and direction of a misplaced binding, which
+  points at the correct fix: flip the direction instead of adding an ACL.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added

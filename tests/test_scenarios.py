@@ -73,6 +73,20 @@ def test_wrong_direction_matches_unapplied_acl(topology, policy, scenario):
     )
 
 
+def test_wrong_direction_names_the_misdirected_binding(topology, policy, scenario):
+    findings = findings_for(topology, policy, scenario, "bug_wrong_direction")
+    violations = [f for f in findings if f.outcome is Outcome.VIOLATION]
+    assert violations
+    assert all("GUEST_IN is bound outbound on Gi0/1" in finding.reason for finding in violations)
+
+
+def test_unapplied_acl_reports_a_missing_binding(topology, policy, scenario):
+    findings = findings_for(topology, policy, scenario, "bug_unapplied_acl")
+    violations = [f for f in findings if f.outcome is Outcome.VIOLATION]
+    assert violations
+    assert all("no ACL applied" in finding.reason for finding in violations)
+
+
 def test_correct_config_is_clean(topology, policy, scenario):
     findings = findings_for(topology, policy, scenario, "correct")
     assert all(finding.outcome is Outcome.OK for finding in findings)

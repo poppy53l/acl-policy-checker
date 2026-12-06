@@ -136,6 +136,12 @@ PC, the web server, and the database. The missing-permit case is the opposite
 failure: no security hole, but staff lose MySQL access. Both are reported with
 the same mechanism.
 
+`bug_unapplied_acl` and `bug_wrong_direction` both produce 18 violations,
+because in both the guest ACL never filters guest traffic. They are not the same
+finding: the unapplied case reports that nothing is bound on the path, while the
+wrong-direction case names the interface and the direction the ACL is actually
+bound in. The distinction changes the fix — bind the ACL, or flip its direction.
+
 ## CLI
 
 | Command | Purpose |

@@ -44,4 +44,14 @@ class Router:
 
         if notes:
             return True, "; ".join(notes)
+
+        # No ACL was evaluated on either hop. Distinguish an interface that has
+        # no ACL at all from one where the ACL is bound the wrong way round:
+        # the second is a real configuration bug with a different fix.
+        misdirected = self.config.bindings.get((ingress, "out"))
+        if misdirected is not None:
+            return True, (
+                f"{misdirected} is bound outbound on {ingress}, so it filters "
+                f"traffic leaving for that subnet, not traffic entering from it"
+            )
         return True, f"no ACL applied on the path ({ingress} -> {egress})"
