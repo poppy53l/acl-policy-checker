@@ -1,0 +1,37 @@
+{
+  "description": "Reference configuration plus five configurations with one planted mistake each. The expected counts are the suite's own regression test.",
+  "topology": "network/topology.json",
+  "policy": "network/policy.json",
+  "scenarios": [
+    {
+      "config": "configs/correct.json",
+      "violations": 0,
+      "outages": 0
+    },
+    {
+      "config": "configs/bug_broad_permit.json",
+      "violations": 3,
+      "outages": 0
+    },
+    {
+      "config": "configs/bug_rule_order.json",
+      "violations": 4,
+      "outages": 0
+    },
+    {
+      "config": "configs/bug_missing_permit.json",
+      "violations": 0,
+      "outages": 1
+    },
+    {
+      "config": "configs/bug_unapplied_acl.json",
+      "violations": 18,
+      "outages": 0
+    },
+    {
+      "config": "configs/bug_wrong_direction.json",
+      "violations": 18,
+      "outages": 0
+    }
+  ]
+}
