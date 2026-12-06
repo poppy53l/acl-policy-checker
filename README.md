@@ -247,7 +247,7 @@ acl-policy-checker suite
 python -m build
 ```
 
-The suite has **84 tests** and 94% branch coverage. CI runs lint, formatting,
+The suite has **86 tests** and 94% branch coverage. CI runs lint, formatting,
 tests, the scenario suite, and a wheel build on Python 3.10, 3.11, and 3.12.
 
 ```text
