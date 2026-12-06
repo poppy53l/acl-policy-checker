@@ -83,14 +83,31 @@ def all_flows(topology: Topology) -> list[Flow]:
     return flows
 
 
+#: Protocols whose reply can be expressed as a reply-only rule. TCP has the
+#: ``established`` keyword and ICMP has ``echo-reply``. UDP has neither, so a
+#: UDP conversation is checked in the request direction only.
+REPLY_CHECKED_PROTOCOLS = frozenset({"tcp", "icmp"})
+
+
 def compare(topology: Topology, policy: Policy, config: AclConfig) -> list[Finding]:
-    """Evaluate every flow and classify it against the intended policy."""
+    """Evaluate every flow and classify it against the intended policy.
+
+    A permitted conversation is only ``OK`` if the responder's packet also
+    passes the ACLs. A reply that the configuration drops is reported as an
+    outage even when the initiating packet was allowed, because the service
+    does not work in practice.
+    """
     router = Router(topology, config)
     findings: list[Finding] = []
 
     for flow in all_flows(topology):
         intended = policy.allows(flow.src_name, flow.dst_name, flow.service.name)
         actual, reason = router.check(flow)
+        if intended and actual and flow.service.protocol in REPLY_CHECKED_PROTOCOLS:
+            reply_allowed, reply_reason = router.check(flow.reply())
+            if not reply_allowed:
+                actual = False
+                reason = f"reply blocked: {reply_reason}"
         if actual == intended:
             outcome = Outcome.OK
         elif actual:

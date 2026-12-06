@@ -76,6 +76,20 @@
     "WEB_IN": [
       {
         "action": "permit",
+        "protocol": "tcp",
+        "src": "192.168.30.0/24",
+        "dst": "192.168.10.0/24",
+        "established": true
+      },
+      {
+        "action": "permit",
+        "protocol": "icmp",
+        "src": "192.168.30.0/24",
+        "dst": "192.168.10.0/24",
+        "icmp_type": "echo-reply"
+      },
+      {
+        "action": "permit",
         "protocol": "ip",
         "src": "192.168.30.0/24",
         "dst": "192.168.40.0/24"
@@ -97,6 +111,27 @@
     ],
     "DB_IN": [
       {
+        "action": "permit",
+        "protocol": "tcp",
+        "src": "192.168.40.0/24",
+        "dst": "192.168.10.0/24",
+        "established": true
+      },
+      {
+        "action": "permit",
+        "protocol": "tcp",
+        "src": "192.168.40.0/24",
+        "dst": "192.168.30.0/24",
+        "established": true
+      },
+      {
+        "action": "permit",
+        "protocol": "icmp",
+        "src": "192.168.40.0/24",
+        "dst": "192.168.10.0/24",
+        "icmp_type": "echo-reply"
+      },
+      {
         "action": "deny",
         "protocol": "ip",
         "src": "any",
@@ -104,6 +139,20 @@
       }
     ],
     "INTERNET_IN": [
+      {
+        "action": "permit",
+        "protocol": "tcp",
+        "src": "203.0.113.0/24",
+        "dst": "192.168.10.0/24",
+        "established": true
+      },
+      {
+        "action": "permit",
+        "protocol": "tcp",
+        "src": "203.0.113.0/24",
+        "dst": "192.168.20.0/24",
+        "established": true
+      },
       {
         "action": "deny",
         "protocol": "ip",

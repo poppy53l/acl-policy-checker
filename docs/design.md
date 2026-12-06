@@ -5,10 +5,11 @@ which questions it deliberately does not answer.
 
 ## Scope
 
-The unit of analysis is a **flow**: a source host, a destination host, and one
-service. The checker asks a single question for each flow:
+The unit of analysis is a **conversation**: a source host, a destination host, and
+one service. For each conversation the checker asks:
 
-> Given the ACLs bound to the router interfaces, would this packet be permitted?
+> Given the ACLs bound to the router interfaces, would the initiating packet pass,
+> and would the responder's packet pass as well?
 
 It then compares that answer with the intended policy. It does not send packets,
 query devices, or inspect live state. The input is a model; the output is a
@@ -30,7 +31,7 @@ five hosts and five services, the complete set is small enough to evaluate
 exhaustively:
 
 ```text
-5 hosts × 4 other hosts × 5 services = 100 flows per configuration
+5 hosts × 4 other hosts × 5 services = 100 conversations per configuration
 ```
 
 Exhaustive enumeration over a small model is simpler to trust than a symbolic
@@ -43,7 +44,14 @@ for each source host:
     for each destination host (different from source):
         for each service:
             intended = policy.allows(source, destination, service)
-            actual, reason = router.check(source, destination, service)
+            actual, reason = router.check(source -> destination)
+
+            if intended and actual and service is TCP or ICMP:
+                reply_ok, reply_reason = router.check(destination -> source)
+                if not reply_ok:
+                    actual = False
+                    reason = "reply blocked: " + reply_reason
+
             classify(intended, actual)
 ```
 
@@ -81,7 +89,12 @@ A rule matches when all of the following hold:
 - Its protocol is `ip`, or it equals the flow's transport protocol.
 - The source address is inside the rule's source network.
 - The destination address is inside the rule's destination network.
-- If a destination port is present, it equals the flow's port.
+- If a destination port is present, the packet is the initiating one and its
+  port equals the rule's port. A reply is addressed to the client's ephemeral
+  port, so a port-based rule never matches it.
+- If `established` is set, the packet is a TCP reply.
+- If `icmp_type` is set, the packet is an ICMP packet in the matching direction
+  (`echo` for requests, `echo-reply` for replies).
 
 Addresses are compiled to `ipaddress.IPv4Network` once at load time, so matching
 does not re-parse strings per flow.
@@ -97,6 +110,9 @@ does not re-parse strings per flow.
 
 The names are chosen from the defender's point of view. A violation is a hole; an
 outage is a service the policy promised but the configuration does not deliver.
+For TCP and ICMP, `actual` means the conversation completes: if the request
+passes and the reply is dropped, the result is an outage, and the reason names
+the ACL that dropped the reply.
 
 ## Same-subnet traffic
 
@@ -110,16 +126,37 @@ all possible paths between two hosts.
 
 ## Stateless ACLs and the return path
 
-The model treats ACLs as stateless, like extended ACLs in Packet Tracer. It
-checks the initiator's packets only. A real TCP session also needs the reply
-direction to be permitted, and the reference configuration here would likely
-break return traffic (for example, `INTERNET_IN` denies everything entering from
-the internet).
+The model treats ACLs as stateless, like extended ACLs in Packet Tracer. A TCP
+session needs both directions to be permitted, so a request-only check would call
+a configuration correct when every reply is dropped. Version 1.0 did exactly
+that; version 1.1 checks the reply.
 
-That is a deliberate limitation, not an oversight. Modelling return traffic
-requires deciding whether the device is stateful, which changes the meaning of
-every rule. The current model answers "can the initiator's packet pass?", which
-is the question most ACL review actually asks.
+The reply is a separate packet with the addresses swapped. It meets the inbound
+ACL of the server's interface first, then the outbound ACL of the client's
+interface. To open only the reply, a rule must be able to distinguish it from a
+new connection in the same direction. The model uses the constructs a real ACL
+has:
+
+- `established` for TCP: matches only packets that are replies. A forward packet
+  in the same five-tuple does not match, so the rule cannot be used to start a
+  connection.
+- `icmp_type: echo-reply` for ICMP, because ICMP has no `established` keyword.
+
+A plain rule without one of those qualifiers matches both directions, which is
+also what a real ACL does: `permit ip any any` permits replies as well as
+requests.
+
+UDP has no reply-only construct in a stateless ACL. A UDP reply is simply a
+datagram in the opposite direction, and permitting it with a port rule would
+require modelling source ports. The model therefore checks UDP in the request
+direction only and says so, rather than pretending a single UDP rule can express
+"reply only". There are currently no UDP services in the fixed service set.
+
+Not modelled: TCP flags beyond the reply/forward distinction (`established`
+does not check sequence numbers), ICMP types other than echo and echo-reply,
+fragments, and stateful firewalls. On a stateful device the reply would be
+permitted by connection tracking, not by an ACL line; this tool evaluates the
+ACL as written.
 
 ## Determinism
 
@@ -148,6 +185,7 @@ not "the network is secure".
 | Choice | Benefit | Cost |
 |---|---|---|
 | Exhaustive enumeration | Simple, explainable, exact for the model | Scales with hosts × services |
+| Reply check for TCP and ICMP | Catches a broken session, not just a blocked request | Doubles the checks for permitted flows; UDP is excluded |
 | Separate policy vocabulary | Catches translation mistakes | Two files to maintain |
 | Strict schema | Typos fail loudly | Less forgiving of extra metadata |
 | Standard library only | No supply chain, trivial install | No YAML, no rich terminal output |
@@ -160,8 +198,10 @@ assumptions.
 
 ## Possible extensions
 
-- Add a return-path mode and compare stateful versus stateless interpretations.
 - Parse `show running-config` into the JSON model.
+- Model UDP replies and source ports, or add a stateful-firewall mode to compare
+  the stateless and stateful interpretations.
+- Add ICMP types beyond echo and echo-reply.
 - Analyse rules symbolically to detect shadowing without enumerating hosts.
 - Support address and port ranges.
 - Add IPv6 and NAT.

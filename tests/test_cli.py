@@ -146,7 +146,7 @@ def test_suite_runs_and_passes(root, capsys):
     code = main(["suite", "--suite", str(root / "suite.json")])
     output = capsys.readouterr().out
     assert code == 0
-    assert "6 passed, 0 failed" in output
+    assert "7 passed, 0 failed" in output
     assert "PASS  correct" in output
 
 
@@ -155,9 +155,9 @@ def test_suite_json_output(root, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert code == 0
     assert payload["result"] == "pass"
-    assert payload["passed"] == 6
+    assert payload["passed"] == 7
     assert payload["failed"] == 0
-    assert len(payload["scenarios"]) == 6
+    assert len(payload["scenarios"]) == 7
 
 
 def test_suite_fails_when_expectations_do_not_hold(root, tmp_path, capsys):
@@ -186,7 +186,7 @@ def test_version_exits_cleanly(capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(["--version"])
     assert excinfo.value.code == 0
-    assert "1.0.0" in capsys.readouterr().out
+    assert "1.1.0" in capsys.readouterr().out
 
 
 def test_missing_command_is_a_usage_error():

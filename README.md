@@ -7,7 +7,9 @@
 A router ACL can be syntactically valid and still fail to implement the security
 policy it was meant to enforce. This tool models a small routed network, evaluates
 **every host pair and service** against the ACLs the way the router would, and
-compares the result with an intended policy written separately.
+compares the result with an intended policy written separately. For TCP and ICMP
+it also checks the **reply direction**, so a session that is allowed to start but
+never allowed to answer is reported as broken.
 
 It reports two kinds of mismatch:
 
@@ -28,8 +30,9 @@ ACL review by eye fails in predictable ways:
 - An ACL is bound in the wrong direction.
 - A destination is broader than intended (`any` instead of one subnet).
 - A required `permit` is simply missing.
+- The request is permitted but the reply is not, so every session stalls.
 
-Each of those is a one-line mistake that a syntax check will not catch. The six
+Each of those is a one-line mistake that a syntax check will not catch. The seven
 configurations in [`configs/`](configs/) reproduce each failure mode and one
 correct reference.
 
@@ -83,6 +86,21 @@ Planted bug: guest HTTP rule uses dst 'any' instead of the internet subnet.
 Result: FAIL (3 mismatches)
 ```
 
+A second example shows the other failure mode. This is the configuration that
+looked correct before the return path was modelled: every request is permitted,
+and every reply is dropped.
+
+`acl-policy-checker check configs/bug_return_blocked.json`:
+
+```text
+=== bug_return_blocked ===
+Planted bug: the reply direction is never permitted, so every TCP and ICMP conversation stalls.
+100 checks | 0 violations | 11 outages
+
+  OUTAGE    guest-laptop -> internet-host [http]: policy says permit, network blocked
+            reason: reply blocked: blocked by INTERNET_IN (Gi0/4 in): line 1 (deny ip any any)
+```
+
 Every finding names the flow and the exact ACL line that decided it, so the
 report can be acted on without re-deriving the evaluation by hand.
 
@@ -103,8 +121,12 @@ configs/*.json ────────┘                                      
    interface outbound ACL. Within each ACL, first match wins; the implicit deny
    at the end applies if nothing matches. Same-subnet traffic is noted as
    unrouted and bypasses router ACLs.
-4. **Compare with intent.** Each result is `OK`, `VIOLATION`, or `OUTAGE`.
-5. **Report.** Stable text output for humans, JSON for CI and dashboards.
+4. **Check the reply.** If the policy permits a TCP or ICMP flow and the request
+   passes, the responder's packet is evaluated through the same path. A reply
+   that is dropped turns the flow into an `OUTAGE`, with the blocking ACL line in
+   the reason.
+5. **Compare with intent.** Each result is `OK`, `VIOLATION`, or `OUTAGE`.
+6. **Report.** Stable text output for humans, JSON for CI and dashboards.
 
 The model network has one router, five subnets (staff, guest, web server,
 database, internet), and one host per subnet. The intended policy is expressed
@@ -118,29 +140,38 @@ See [`docs/design.md`](docs/design.md) for the evaluation algorithm and
 ## The scenario suite
 
 [`suite.json`](suite.json) records the expected violation and outage count for
-each configuration. `acl-policy-checker suite` re-runs all six and fails if the
+each configuration. `acl-policy-checker suite` re-runs all seven and fails if the
 tool disagrees with its own documented results. This turns the examples into
 regression tests for the evaluator itself.
 
 | Configuration | Planted mistake | Violations | Outages |
 |---|---|---:|---:|
 | `correct` | none | 0 | 0 |
+| `bug_return_blocked` | replies never permitted | 0 | 11 |
 | `bug_broad_permit` | guest HTTP rule uses destination `any` | 3 | 0 |
 | `bug_rule_order` | `deny ssh` sits below a broad `permit ip` | 4 | 0 |
 | `bug_missing_permit` | staff → database MySQL permit removed | 0 | 1 |
 | `bug_unapplied_acl` | guest ACL defined but never bound | 18 | 0 |
-| `bug_wrong_direction` | guest ACL bound outbound instead of inbound | 18 | 0 |
+| `bug_wrong_direction` | guest ACL bound outbound instead of inbound | 18 | 2 |
 
 The broad-permit case exposes exactly three unintended HTTP flows: to the staff
 PC, the web server, and the database. The missing-permit case is the opposite
 failure: no security hole, but staff lose MySQL access. Both are reported with
 the same mechanism.
 
+`bug_return_blocked` is the configuration that shipped as the reference in
+version 1.0: every initiating packet is permitted, and none of the eleven
+permitted TCP or ICMP conversations can be answered. It is kept as a scenario
+so the old mistake cannot come back silently.
+
 `bug_unapplied_acl` and `bug_wrong_direction` both produce 18 violations,
 because in both the guest ACL never filters guest traffic. They are not the same
 finding: the unapplied case reports that nothing is bound on the path, while the
 wrong-direction case names the interface and the direction the ACL is actually
 bound in. The distinction changes the fix — bind the ACL, or flip its direction.
+The wrong-direction case also loses the two guest HTTP replies: the guest's
+requests leave, but the answers are filtered on the way back in. That is an
+outage of a service the policy promised, not just a hole.
 
 ## CLI
 
@@ -167,7 +198,9 @@ Exit codes:
 - `1` — mismatches found, or a suite expectation failed.
 - `2` — invalid input, unreadable file, or usage error.
 
-JSON output is designed for automation:
+JSON output is designed for automation. `actual` describes the conversation: for
+TCP and ICMP it is `deny` when either the request or the reply is blocked, and
+the `reason` says which one.
 
 ```json
 {
@@ -215,19 +248,21 @@ JSON output is designed for automation:
 This is a teaching-scale model, not a verification tool for production networks.
 It is explicit about where the model stops:
 
-- **Request direction only.** It checks packets from the connection initiator.
-  ACLs are stateless here, as with extended ACLs in Packet Tracer, so reply
-  traffic would also need to be permitted. The reference configuration would
-  likely break real return traffic (for example, `INTERNET_IN` denies
-  everything). Proving that a session completes requires modelling the return
-  path.
+- **Two directions, two protocols.** A permitted TCP flow is checked in both
+  directions, using `established` to distinguish a reply from a new connection;
+  ICMP uses `echo-reply` for the same purpose. UDP has no reply-only construct,
+  so UDP is checked in the request direction only. TCP flags, sequence numbers,
+  and ICMP types other than echo/echo-reply are not modelled.
+- **No stateful firewall.** The model is a stateless extended ACL. A real
+  stateful device would permit replies implicitly; this tool does not assume
+  that, because the point is to test the ACL as written.
 - **One router, one host per subnet.** Traffic inside a subnet is switched at
   Layer 2 and bypasses router ACLs. The model records this but does not test
   Layer 2 controls such as port security or VLAN ACLs.
 - **Five services only.** The checker is exhaustive over HTTP, HTTPS, SSH, MySQL,
   and ICMP, not over all 65,535 ports. A rule that opens an unlisted port would
   not be noticed.
-- **No NAT, fragments, IPv6, TCP flags, or logging.**
+- **No NAT, fragments, IPv6, or logging.**
 - **Hand-written JSON, not device configuration.** It does not parse Cisco
   `show running-config` output.
 - **The intended policy is trusted.** If the policy is wrong or incomplete, the
@@ -247,7 +282,7 @@ acl-policy-checker suite
 python -m build
 ```
 
-The suite has **86 tests** and 94% branch coverage. CI runs lint, formatting,
+The suite has **106 tests** and 94% branch coverage. CI runs lint, formatting,
 tests, the scenario suite, and a wheel build on Python 3.10, 3.11, and 3.12.
 
 ```text
@@ -263,14 +298,15 @@ src/acl_policy_checker/
 
 The tests are split by concern: `test_loader.py` (validation),
 `test_evaluator.py` (ACL and router semantics), `test_engine.py` (comparison),
-`test_scenarios.py` (the six documented outcomes), and `test_cli.py` (exit codes
-and output contracts).
+`test_scenarios.py` (the seven documented outcomes), and `test_cli.py` (exit
+codes and output contracts).
 
 ## Roadmap
 
-- Model return traffic and report which reference rules would need to change.
-- Import a real `show running-config` export and translate it into the JSON model.
+- Parse a real `show running-config` export and translate it into the JSON model.
 - Detect shadowed and redundant rules without an intended policy.
+- Model UDP replies and a stateful-firewall mode, so a stateless and a stateful
+  interpretation can be compared.
 - Reason about address ranges symbolically instead of enumerating hosts.
 - Compare two configurations and show which flows changed.
 

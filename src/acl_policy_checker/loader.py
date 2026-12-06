@@ -14,6 +14,7 @@ from typing import Any
 
 from .errors import ConfigError
 from .model import (
+    ICMP_TYPES,
     PORT_PROTOCOLS,
     SERVICES,
     VALID_ACTIONS,
@@ -33,7 +34,9 @@ TOPOLOGY_KEYS = frozenset({"description", "interfaces", "hosts"})
 POLICY_KEYS = frozenset({"description", "rules"})
 POLICY_RULE_KEYS = frozenset({"src", "dst", "services", "action"})
 CONFIG_KEYS = frozenset({"description", "acls", "bindings"})
-ACL_RULE_KEYS = frozenset({"action", "protocol", "src", "dst", "dst_port"})
+ACL_RULE_KEYS = frozenset(
+    {"action", "protocol", "src", "dst", "dst_port", "established", "icmp_type"}
+)
 BINDING_KEYS = frozenset({"interface", "direction", "acl"})
 
 
@@ -254,6 +257,8 @@ def _load_acl_rule(raw: Any, where: str) -> AclRule:
             raise ConfigError(f"{where}: dst_port must be between 0 and 65535")
         dst_port = raw_port
 
+    established, icmp_type = _load_reply_selector(mapping, where, protocol, dst_port)
+
     return AclRule(
         action=action,
         protocol=protocol,
@@ -262,7 +267,41 @@ def _load_acl_rule(raw: Any, where: str) -> AclRule:
         src_network=src_network,
         dst_network=dst_network,
         dst_port=dst_port,
+        established=established,
+        icmp_type=icmp_type,
     )
+
+
+def _load_reply_selector(
+    mapping: dict[str, Any],
+    where: str,
+    protocol: str,
+    dst_port: int | None,
+) -> tuple[bool, str | None]:
+    """Parse the keywords that match reply traffic only."""
+    raw_established = mapping.get("established", False)
+    if not isinstance(raw_established, bool):
+        raise ConfigError(f"{where}: established must be true or false, got {raw_established!r}")
+    if raw_established and protocol != "tcp":
+        raise ConfigError(f"{where}: established only applies to tcp, not {protocol!r}")
+    if raw_established and dst_port is not None:
+        raise ConfigError(
+            f"{where}: established cannot be combined with dst_port; a reply is "
+            f"addressed to the client's ephemeral port, not the service port"
+        )
+
+    raw_icmp_type = mapping.get("icmp_type")
+    icmp_type: str | None = None
+    if raw_icmp_type is not None:
+        if protocol != "icmp":
+            raise ConfigError(f"{where}: icmp_type only applies to icmp, not {protocol!r}")
+        if not isinstance(raw_icmp_type, str) or raw_icmp_type not in ICMP_TYPES:
+            raise ConfigError(
+                f"{where}: icmp_type must be 'echo' or 'echo-reply', got {raw_icmp_type!r}"
+            )
+        icmp_type = raw_icmp_type
+
+    return raw_established, icmp_type
 
 
 def _parse_network(text: str, where: str) -> IPv4Network:

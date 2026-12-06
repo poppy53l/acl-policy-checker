@@ -142,6 +142,22 @@ Each ACL rule:
 | `src` | yes | `"any"` or an IPv4 CIDR; host bits are ignored |
 | `dst` | yes | `"any"` or an IPv4 CIDR; host bits are ignored |
 | `dst_port` | no | Integer 0–65535; only valid with `tcp` or `udp` |
+| `established` | no | Boolean; only valid with `tcp`, and not with `dst_port` |
+| `icmp_type` | no | `"echo"` or `"echo-reply"`; only valid with `icmp` |
+
+`established` and `icmp_type` are the two ways to open the reply direction
+without opening a new connection in that direction. `dst_port` cannot be
+combined with `established` because a reply is addressed to the client's
+ephemeral port, not to the service port.
+
+Reply traffic is a first-class packet. A permitted TCP or ICMP conversation is
+only counted as working if the responder's packet also passes the ACLs on its
+path, so a configuration can have zero violations and still contain outages
+because replies are dropped. A plain rule with neither qualifier matches both
+directions, which mirrors a real stateless ACL: `permit ip any any` permits
+answers as well as requests. UDP replies are not modelled because an extended
+ACL has no reply-only keyword for UDP; a UDP conversation is checked in the
+request direction only.
 
 Each binding:
 
@@ -171,7 +187,7 @@ Semantics:
 
 ```json
 {
-  "description": "Reference plus five planted mistakes.",
+  "description": "Reference configuration plus six configurations with one planted mistake each.",
   "topology": "network/topology.json",
   "policy": "network/policy.json",
   "scenarios": [
@@ -210,6 +226,10 @@ expected count. This is the tool checking its own documented results.
 | `"action": "allow"` | Action must be `permit` or `deny` |
 | `"protocol": "gre"` | Protocol must be one of the supported values |
 | `"dst_port": 80` with `"protocol": "icmp"` | Port only valid for TCP/UDP |
+| `"established": true` with `"protocol": "icmp"` | Established only applies to TCP |
+| `"established": true` with `"dst_port"` | Established cannot be combined with a port |
+| `"icmp_type": "echo-reply"` with `"protocol": "tcp"` | ICMP type only applies to ICMP |
+| `"icmp_type": "unreachable"` | ICMP type must be `echo` or `echo-reply` |
 | `"src": "10.0.0.0/33"` | Invalid IPv4 network |
 | A policy referring to a host not in the topology | Host is not defined |
 | A binding to an unknown interface | Unknown interface |

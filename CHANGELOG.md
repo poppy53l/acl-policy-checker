@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-06
+
+### Added
+
+- Return-path checking. For a permitted TCP or ICMP conversation, the
+  responder's packet is now evaluated through the same interface path. If the
+  reply is dropped, the flow is reported as an `OUTAGE` with a reason beginning
+  `reply blocked:` and naming the ACL line that dropped it.
+- `established` on TCP rules, which matches only reply packets, mirroring the
+  Cisco keyword. It cannot be combined with `dst_port`, because a reply is
+  addressed to the client's ephemeral port, not the service port.
+- `icmp_type` on ICMP rules (`echo` or `echo-reply`), which does the same job for
+  ICMP, because ICMP has no `established` keyword.
+- `configs/bug_return_blocked.json` and a matching suite scenario. It is the
+  configuration that shipped as the reference in 1.0: every request is permitted
+  and every reply is dropped, for 0 violations and 11 outages.
+
+### Changed
+
+- `configs/correct.json` and the other reference configurations now include the
+  reply permits a stateless ACL needs, so the reference is actually correct.
+- The `bug_wrong_direction` scenario now reports 18 violations and 2 outages:
+  the guest ACL bound outbound on the ingress interface also drops the two guest
+  HTTP replies.
+- Suite size grows from six to seven configurations; the test suite from 86 to
+  106 tests.
+
+### Fixed
+
+- The version 1.0 reference configuration was not correct. It passed its own
+  suite because the checker only looked at initiating packets, and a config that
+  breaks every session was scored 0/0. That blind spot is now executable as a
+  regression scenario.
+
 ## [1.0.1] - 2026-12-06
 
 ### Fixed

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 Action = Literal["permit", "deny"]
@@ -11,6 +11,7 @@ Action = Literal["permit", "deny"]
 VALID_ACTIONS = frozenset({"permit", "deny"})
 VALID_PROTOCOLS = frozenset({"ip", "tcp", "udp", "icmp"})
 PORT_PROTOCOLS = frozenset({"tcp", "udp"})
+ICMP_TYPES = frozenset({"echo", "echo-reply"})
 
 IPv4Address = ipaddress.IPv4Address
 IPv4Interface = ipaddress.IPv4Interface
@@ -38,18 +39,34 @@ SERVICES: dict[str, Service] = {
 
 @dataclass(frozen=True)
 class Flow:
-    """One connection attempt: who talks to whom, using which service."""
+    """One connection attempt: who talks to whom, using which service.
+
+    ``is_return`` marks the packet the responder sends back. Addresses are
+    already swapped in that case, so the same path and ACL evaluation apply.
+    """
 
     src_name: str
     dst_name: str
     src_ip: IPv4Address
     dst_ip: IPv4Address
     service: Service
+    is_return: bool = False
 
     @property
     def label(self) -> str:
         """Human-readable flow label used in reports."""
         return f"{self.src_name} -> {self.dst_name} [{self.service.name}]"
+
+    def reply(self) -> Flow:
+        """Return the packet the responder sends back for this flow."""
+        return replace(
+            self,
+            src_name=self.dst_name,
+            dst_name=self.src_name,
+            src_ip=self.dst_ip,
+            dst_ip=self.src_ip,
+            is_return=True,
+        )
 
 
 @dataclass(frozen=True)
@@ -86,6 +103,11 @@ class AclRule:
 
     Addresses are parsed once at load time. ``protocol == "ip"`` matches every
     transport protocol, mirroring an extended ACL ``permit ip`` entry.
+
+    ``established`` mirrors the Cisco TCP keyword: it matches only reply packets,
+    so it opens the return half of a session without opening a new session in
+    that direction. ``icmp_type`` does the same job for ICMP (``echo`` versus
+    ``echo-reply``), which has no ``established`` equivalent.
     """
 
     action: Action
@@ -95,6 +117,8 @@ class AclRule:
     src_network: IPv4Network
     dst_network: IPv4Network
     dst_port: int | None = None
+    established: bool = False
+    icmp_type: str | None = None
 
     def matches(self, flow: Flow) -> bool:
         if self.protocol != "ip" and self.protocol != flow.service.protocol:
@@ -103,11 +127,29 @@ class AclRule:
             return False
         if flow.dst_ip not in self.dst_network:
             return False
-        return self.dst_port is None or self.dst_port == flow.service.port
+        if self.dst_port is not None and (flow.is_return or self.dst_port != flow.service.port):
+            # A reply leaves the server from its service port and is addressed
+            # to the client's ephemeral port, so a destination-port rule only
+            # matches the initiating packet.
+            return False
+        if self.established and (flow.service.protocol != "tcp" or not flow.is_return):
+            return False
+        if self.icmp_type is not None:
+            if flow.service.protocol != "icmp":
+                return False
+            reply_type = self.icmp_type == "echo-reply"
+            if reply_type != flow.is_return:
+                return False
+        return True
 
     def describe(self) -> str:
         port = f" eq {self.dst_port}" if self.dst_port is not None else ""
-        return f"{self.action} {self.protocol} {self.src_text} {self.dst_text}{port}"
+        qualifier = ""
+        if self.established:
+            qualifier = " established"
+        elif self.icmp_type is not None:
+            qualifier = f" {self.icmp_type}"
+        return f"{self.action} {self.protocol} {self.src_text} {self.dst_text}{port}{qualifier}"
 
 
 @dataclass(frozen=True)

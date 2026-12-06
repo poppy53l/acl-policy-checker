@@ -301,6 +301,123 @@ class TestConfig:
         with pytest.raises(ConfigError, match="unknown key"):
             load_config(write_json(tmp_path, "config.json", data), topology)
 
+    def test_established_is_parsed(self, tmp_path, topology):
+        data = dict(CONFIG)
+        data["bindings"] = []
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "tcp",
+                    "src": "any",
+                    "dst": "any",
+                    "established": True,
+                }
+            ]
+        }
+        config = load_config(write_json(tmp_path, "config.json", data), topology)
+        assert config.acls["A"][0].established is True
+
+    def test_established_requires_tcp(self, tmp_path, topology):
+        data = dict(CONFIG)
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "icmp",
+                    "src": "any",
+                    "dst": "any",
+                    "established": True,
+                }
+            ]
+        }
+        with pytest.raises(ConfigError, match="established only applies to tcp"):
+            load_config(write_json(tmp_path, "config.json", data), topology)
+
+    def test_established_cannot_be_combined_with_dst_port(self, tmp_path, topology):
+        data = dict(CONFIG)
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "tcp",
+                    "src": "any",
+                    "dst": "any",
+                    "dst_port": 443,
+                    "established": True,
+                }
+            ]
+        }
+        with pytest.raises(ConfigError, match="cannot be combined with dst_port"):
+            load_config(write_json(tmp_path, "config.json", data), topology)
+
+    @pytest.mark.parametrize("value", ["yes", 1, 0, None])
+    def test_established_must_be_boolean(self, tmp_path, topology, value):
+        data = dict(CONFIG)
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "tcp",
+                    "src": "any",
+                    "dst": "any",
+                    "established": value,
+                }
+            ]
+        }
+        with pytest.raises(ConfigError, match="established must be true or false"):
+            load_config(write_json(tmp_path, "config.json", data), topology)
+
+    @pytest.mark.parametrize("icmp_type", ["echo", "echo-reply"])
+    def test_icmp_type_is_parsed(self, tmp_path, topology, icmp_type):
+        data = dict(CONFIG)
+        data["bindings"] = []
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "icmp",
+                    "src": "any",
+                    "dst": "any",
+                    "icmp_type": icmp_type,
+                }
+            ]
+        }
+        config = load_config(write_json(tmp_path, "config.json", data), topology)
+        assert config.acls["A"][0].icmp_type == icmp_type
+
+    def test_icmp_type_requires_icmp(self, tmp_path, topology):
+        data = dict(CONFIG)
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "tcp",
+                    "src": "any",
+                    "dst": "any",
+                    "icmp_type": "echo-reply",
+                }
+            ]
+        }
+        with pytest.raises(ConfigError, match="icmp_type only applies to icmp"):
+            load_config(write_json(tmp_path, "config.json", data), topology)
+
+    def test_unknown_icmp_type_is_rejected(self, tmp_path, topology):
+        data = dict(CONFIG)
+        data["acls"] = {
+            "A": [
+                {
+                    "action": "permit",
+                    "protocol": "icmp",
+                    "src": "any",
+                    "dst": "any",
+                    "icmp_type": "unreachable",
+                }
+            ]
+        }
+        with pytest.raises(ConfigError, match="icmp_type must be"):
+            load_config(write_json(tmp_path, "config.json", data), topology)
+
     def test_config_without_bindings_is_valid(self, tmp_path, topology):
         data = {"acls": {}, "bindings": []}
         config = load_config(write_json(tmp_path, "config.json", data), topology)

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "acl-policy-checker"
-version = "1.0.1"
-description = "Policy-as-code checker that compares router ACL decisions with an intended security policy"
+version = "1.1.0"
+description = "Policy-as-code checker that compares router ACL decisions, in both directions, with an intended security policy"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
